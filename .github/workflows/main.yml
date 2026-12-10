@@ -11,6 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unzip project
+        run: unzip -q "*.zip"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,9 +24,10 @@ jobs:
           gradle-version: 8.7
 
       - name: Build debug APK
+        working-directory: SkyVPN
         run: gradle assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
           name: SkyVPN-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: SkyVPN/app/build/outputs/apk/debug/*.apk
