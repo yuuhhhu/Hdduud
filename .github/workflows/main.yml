@@ -103,7 +103,7 @@ jobs:
           cat > app/src/main/res/values/strings.xml <<'MVPN_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <string name="app_name">MultiVpn</string>
+              <string name="app_name">Hamo Tunnel</string>
           </resources>
           MVPN_EOF
 
@@ -117,11 +117,12 @@ jobs:
               <application
                   android:name=".MultiVpnApp"
                   android:label="@string/app_name"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:theme="@android:style/Theme.Material.NoActionBar"
                   android:allowBackup="false">
                   <activity
                       android:name=".ui.MainActivity"
-                      android:exported="true">
+                      android:exported="true"
+                      android:theme="@android:style/Theme.Material.NoActionBar">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -335,8 +336,8 @@ jobs:
                       vpnManager.engineFor(profile.protocolType)?.connect(profile, raw)
                   }
               }
-              fun disconnect(type: ProtocolType) {
-                  viewModelScope.launch { vpnManager.engineFor(type)?.disconnect() }
+              fun disconnect() {
+                  viewModelScope.launch { vpnManager.allEngines().forEach { it.disconnect() } }
               }
               suspend fun importWireGuard(name: String, content: String) {
                   val ep = content.lines().firstOrNull { it.trim().startsWith("Endpoint", true) }
@@ -352,78 +353,185 @@ jobs:
 
           cat > app/src/main/java/com/example/multivpn/ui/ProtocolSelectionScreen.kt <<'MVPN_EOF'
           package com.example.multivpn.ui
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
           import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.lazy.LazyColumn
-          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Folder
+          import androidx.compose.material.icons.filled.GridView
+          import androidx.compose.material.icons.filled.KeyboardArrowRight
+          import androidx.compose.material.icons.filled.PowerSettingsNew
           import androidx.compose.material3.*
-          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.*
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
           import androidx.compose.ui.graphics.Color
           import androidx.compose.ui.text.font.FontWeight
           import androidx.compose.ui.unit.dp
           import androidx.compose.ui.unit.sp
           import com.example.multivpn.data.*
+          import kotlinx.coroutines.delay
+          import java.util.concurrent.TimeUnit
+
           @Composable
           fun ProtocolSelectionScreen(
               profiles: List<ServerProfile>,
               states: Map<ProtocolType, ConnectionState>,
               onConnect: (ServerProfile) -> Unit,
               onDisconnect: (ProtocolType) -> Unit,
-              onImport: (ProtocolType) -> Unit
+              onImport: () -> Unit
           ) {
-              val grouped = profiles.groupBy { it.protocolType }
-              LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                  item {
-                      Text("VPN Protocols", style = MaterialTheme.typography.headlineMedium,
-                          fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-                  }
-                  items(ProtocolType.values().toList()) { p ->
-                      ProtocolCard(p, grouped[p].orEmpty(), states[p] ?: ConnectionState.Disconnected,
-                          onConnect, { onDisconnect(p) }, { onImport(p) })
+              val wgState = states[ProtocolType.WIREGUARD] ?: ConnectionState.Disconnected
+              val isConnected = wgState is ConnectionState.Connected
+              val isConnecting = wgState is ConnectionState.Connecting
+              val activeProfile = profiles.firstOrNull { it.protocolType == ProtocolType.WIREGUARD }
+
+              var timer by remember { mutableStateOf("00:00:00") }
+              LaunchedEffect(isConnected) {
+                  if (isConnected) {
+                      val startTime = (wgState as ConnectionState.Connected).since
+                      while (true) {
+                          val diff = System.currentTimeMillis() - startTime
+                          timer = String.format("%02d:%02d:%02d",
+                              TimeUnit.MILLISECONDS.toHours(diff),
+                              TimeUnit.MILLISECONDS.toMinutes(diff) % 60,
+                              TimeUnit.MILLISECONDS.toSeconds(diff) % 60
+                          )
+                          delay(1000)
+                      }
+                  } else {
+                      timer = "00:00:00"
                   }
               }
-          }
-          @Composable
-          private fun ProtocolCard(
-              protocol: ProtocolType, configs: List<ServerProfile>, state: ConnectionState,
-              onConnect: (ServerProfile) -> Unit, onDisconnect: () -> Unit, onImport: () -> Unit
-          ) {
-              Card(Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(3.dp)) {
-                  Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                      Row(verticalAlignment = Alignment.CenterVertically) {
-                          Text(protocol.emoji, fontSize = 32.sp)
+
+              Column(
+                  modifier = Modifier.fillMaxSize().background(Color(0xFF130F26)),
+                  horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                  // Header
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(16.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      Box(
+                          modifier = Modifier.size(50.dp).clip(CircleShape).background(Color(0xFFFFD700)),
+                          contentAlignment = Alignment.Center
+                      ) { Text("🦅", fontSize = 30.sp) }
+                      Spacer(Modifier.width(12.dp))
+                      Column(Modifier.weight(1f)) {
+                          Text("Hamo Tunnel Plus", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                          Text("10.103.21.73-Mobile", color = Color.Gray, fontSize = 12.sp)
+                      }
+                      IconButton(onClick = onImport) { Icon(Icons.Default.Folder, contentDescription = "Import", tint = Color(0xFFFFD700)) }
+                      IconButton(onClick = {}) { Icon(Icons.Default.GridView, contentDescription = "Menu", tint = Color(0xFFFFD700)) }
+                  }
+
+                  // Banner
+                  Box(
+                      modifier = Modifier.fillMaxWidth().height(140.dp)
+                          .background(Brush.horizontalGradient(listOf(Color(0xFF2A1B40), Color(0xFF130F26))))
+                  )
+
+                  Spacer(Modifier.height(20.dp))
+
+                  // Data Traffic
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                      horizontalArrangement = Arrangement.SpaceBetween
+                  ) {
+                      Text("⬇ 0 KB", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                      Text(
+                          when {
+                              isConnected -> "Connected"
+                              isConnecting -> "Connecting..."
+                              wgState is ConnectionState.Error -> "Error"
+                              else -> "Disconnected"
+                          },
+                          color = if (isConnected) Color.Green else if (isConnecting) Color.Yellow else Color.Red,
+                          fontSize = 18.sp,
+                          fontWeight = FontWeight.Bold
+                      )
+                      Text("0 KB ⬆", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                  }
+
+                  Spacer(Modifier.height(20.dp))
+
+                  // Server Selection
+                  Card(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                      colors = CardDefaults.cardColors(containerColor = Color(0xFF1E193A)),
+                      shape = RoundedCornerShape(12.dp)
+                  ) {
+                      Row(
+                          modifier = Modifier.padding(16.dp).fillMaxWidth(),
+                          verticalAlignment = Alignment.CenterVertically
+                      ) {
+                          Text("🇿🇦", fontSize = 24.sp)
                           Spacer(Modifier.width(12.dp))
                           Column(Modifier.weight(1f)) {
-                              Text(protocol.displayName, style = MaterialTheme.typography.titleLarge)
-                              Text("${configs.size} config${if (configs.size == 1) "" else "s"}",
-                                  style = MaterialTheme.typography.bodySmall)
+                              Text(
+                                  activeProfile?.name ?: "Select Server",
+                                  color = Color.White,
+                                  fontWeight = FontWeight.Bold
+                              )
+                              Text(
+                                  activeProfile?.serverHost ?: "No config found",
+                                  color = Color.Gray,
+                                  fontSize = 12.sp
+                              )
                           }
-                          StatusBadge(state)
-                      }
-                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                          OutlinedButton(onClick = onImport) { Text("Import") }
-                          if (state is ConnectionState.Connected || state is ConnectionState.Connecting) {
-                              Button(onClick = onDisconnect) { Text("Disconnect") }
-                          } else {
-                              Button(onClick = { configs.firstOrNull()?.let(onConnect) },
-                                  enabled = configs.isNotEmpty()) { Text("Connect") }
+                          IconButton(onClick = onImport) {
+                              Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Select", tint = Color(0xFFFFD700))
                           }
                       }
                   }
-              }
-          }
-          @Composable
-          private fun StatusBadge(state: ConnectionState) {
-              val (label, color) = when (state) {
-                  ConnectionState.Disconnected -> "Disconnected" to Color(0xFF757575)
-                  is ConnectionState.Connecting -> "Connecting" to Color(0xFFF57C00)
-                  is ConnectionState.Connected -> "Connected" to Color(0xFF2E7D32)
-                  is ConnectionState.Error -> "Error" to Color(0xFFC62828)
-              }
-              Surface(color = color, shape = MaterialTheme.shapes.small) {
-                  Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall,
-                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+
+                  Spacer(Modifier.height(20.dp))
+
+                  Text("Connection time", color = Color.LightGray, fontSize = 14.sp)
+                  Text(timer, color = Color(0xFFFFD700), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+
+                  Spacer(Modifier.height(40.dp))
+
+                  // Big Power Button
+                  Box(
+                      modifier = Modifier.size(160.dp)
+                          .border(6.dp, if (isConnected) Color.Green else Color(0xFF8B0000), CircleShape)
+                          .padding(10.dp)
+                          .border(2.dp, Color(0xFFFFD700), CircleShape)
+                          .clickable {
+                              if (isConnected || isConnecting) {
+                                  onDisconnect(ProtocolType.WIREGUARD)
+                              } else {
+                                  activeProfile?.let { onConnect(it) }
+                              }
+                          },
+                      contentAlignment = Alignment.Center
+                  ) {
+                      Icon(
+                          Icons.Default.PowerSettingsNew,
+                          contentDescription = "Power",
+                          tint = if (isConnected) Color.Green else Color.White,
+                          modifier = Modifier.size(64.dp)
+                      )
+                  }
+
+                  Spacer(Modifier.height(20.dp))
+
+                  Text(
+                      if (isConnected) "Connected" else "Disconnected",
+                      color = Color.White,
+                      fontSize = 16.sp
+                  )
+
+                  Spacer(Modifier.weight(1f))
+
+                  Text("Config Version: 27.509", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(bottom = 20.dp))
               }
           }
           MVPN_EOF
@@ -438,17 +546,26 @@ jobs:
           import androidx.activity.result.contract.ActivityResultContracts
           import androidx.activity.viewModels
           import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.darkColorScheme
           import androidx.compose.runtime.getValue
           import androidx.compose.runtime.rememberCoroutineScope
+          import androidx.compose.ui.graphics.Color
           import androidx.compose.ui.platform.LocalContext
           import androidx.lifecycle.compose.collectAsStateWithLifecycle
+          import com.example.multivpn.data.ProtocolType
           import kotlinx.coroutines.launch
           class MainActivity : ComponentActivity() {
               private val vm: MainViewModel by viewModels()
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   setContent {
-                      MaterialTheme {
+                      MaterialTheme(
+                          colorScheme = darkColorScheme(
+                              primary = Color(0xFFFFD700),
+                              background = Color(0xFF130F26),
+                              surface = Color(0xFF1E193A)
+                          )
+                      ) {
                           val ctx = LocalContext.current
                           val scope = rememberCoroutineScope()
                           val vpnPerm = rememberLauncherForActivityResult(
@@ -473,7 +590,7 @@ jobs:
                                   if (perm != null) { vm.setPending(p); vpnPerm.launch(perm) }
                                   else vm.connect(p)
                               },
-                              onDisconnect = vm::disconnect,
+                              onDisconnect = { vm.disconnect() },
                               onImport = { importLauncher.launch(arrayOf("*/*")) }
                           )
                       }
