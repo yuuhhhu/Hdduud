@@ -1,31 +1,486 @@
-name: Build APK
-
+name: Build MultiVpn APK
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
-
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: Generate project files
+        run: |
+          mkdir -p app/src/main/java/com/example/multivpn/data
+          mkdir -p app/src/main/java/com/example/multivpn/vpn/engines
+          mkdir -p app/src/main/java/com/example/multivpn/ui
+          mkdir -p app/src/main/res/values
 
+          cat > settings.gradle.kts <<'MVPN_EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "MultiVpn"
+          include(":app")
+          MVPN_EOF
+
+          cat > build.gradle.kts <<'MVPN_EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+              id("com.google.devtools.ksp") version "2.0.21-1.0.28" apply false
+          }
+          MVPN_EOF
+
+          cat > gradle.properties <<'MVPN_EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          kotlin.code.style=official
+          MVPN_EOF
+
+          cat > .gitignore <<'MVPN_EOF'
+          .gradle
+          /local.properties
+          /.idea
+          /build
+          *.apk
+          MVPN_EOF
+
+          cat > app/build.gradle.kts <<'MVPN_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+              id("com.google.devtools.ksp")
+          }
+          android {
+              namespace = "com.example.multivpn"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.example.multivpn"
+                  minSdk = 29
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              buildFeatures { compose = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              packaging { resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}") }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+              implementation("androidx.room:room-runtime:2.6.1")
+              implementation("androidx.room:room-ktx:2.6.1")
+              ksp("androidx.room:room-compiler:2.6.1")
+              implementation("androidx.security:security-crypto:1.1.0-alpha06")
+              implementation("com.wireguard.android:tunnel:1.0.20230706")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+          }
+          MVPN_EOF
+
+          cat > app/src/main/res/values/strings.xml <<'MVPN_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">MultiVpn</string>
+          </resources>
+          MVPN_EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'MVPN_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <application
+                  android:name=".MultiVpnApp"
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:allowBackup="false">
+                  <activity
+                      android:name=".ui.MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name="com.wireguard.android.backend.GoBackend$VpnService"
+                      android:permission="android.permission.BIND_VPN_SERVICE"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <intent-filter>
+                          <action android:name="android.net.VpnService" />
+                      </intent-filter>
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="WireGuard VPN" />
+                  </service>
+              </application>
+          </manifest>
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/MultiVpnApp.kt <<'MVPN_EOF'
+          package com.example.multivpn
+          import android.app.Application
+          import androidx.room.Room
+          import com.example.multivpn.data.AppDatabase
+          import com.example.multivpn.data.ConfigStore
+          import com.example.multivpn.vpn.VpnManager
+          class MultiVpnApp : Application() {
+              val db by lazy { Room.databaseBuilder(this, AppDatabase::class.java, "multivpn.db").build() }
+              val configStore by lazy { ConfigStore(this) }
+              val vpnManager by lazy { VpnManager(this) }
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/data/ProtocolType.kt <<'MVPN_EOF'
+          package com.example.multivpn.data
+          enum class ProtocolType(val displayName: String, val emoji: String) {
+              WIREGUARD("WireGuard", "⚡"),
+              OPENVPN("OpenVPN", "🔐"),
+              SSH("SSH Tunnel", "💻"),
+              TLS("SSL/TLS", "🔒"),
+              PROXY("Proxy", "🌐"),
+              IKEV2("IKEv2 / IPSec", "🛡️"),
+              SHADOWSOCKS("Shadowsocks", "🌙")
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/data/ConnectionState.kt <<'MVPN_EOF'
+          package com.example.multivpn.data
+          sealed interface ConnectionState {
+              data object Disconnected : ConnectionState
+              data class Connecting(val profileName: String) : ConnectionState
+              data class Connected(val profileName: String, val since: Long) : ConnectionState
+              data class Error(val message: String) : ConnectionState
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/data/ServerProfile.kt <<'MVPN_EOF'
+          package com.example.multivpn.data
+          import androidx.room.*
+          import kotlinx.coroutines.flow.Flow
+          import java.util.UUID
+          @Entity(tableName = "server_profiles")
+          data class ServerProfile(
+              @PrimaryKey val id: String = UUID.randomUUID().toString(),
+              val protocolType: ProtocolType,
+              val name: String,
+              val serverHost: String,
+              val serverPort: Int,
+              val latencyMs: Long? = null
+          )
+          @Dao
+          interface ProfileDao {
+              @Query("SELECT * FROM server_profiles")
+              fun observeAll(): Flow<List<ServerProfile>>
+              @Query("SELECT * FROM server_profiles WHERE id = :id")
+              suspend fun getById(id: String): ServerProfile?
+              @Insert(onConflict = OnConflictStrategy.REPLACE)
+              suspend fun upsert(profile: ServerProfile)
+              @Delete
+              suspend fun delete(profile: ServerProfile)
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/data/AppDatabase.kt <<'MVPN_EOF'
+          package com.example.multivpn.data
+          import androidx.room.Database
+          import androidx.room.RoomDatabase
+          @Database(entities = [ServerProfile::class], version = 1, exportSchema = false)
+          abstract class AppDatabase : RoomDatabase() {
+              abstract fun profileDao(): ProfileDao
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/data/ConfigStore.kt <<'MVPN_EOF'
+          package com.example.multivpn.data
+          import android.content.Context
+          import androidx.security.crypto.EncryptedSharedPreferences
+          import androidx.security.crypto.MasterKey
+          class ConfigStore(context: Context) {
+              private val prefs = EncryptedSharedPreferences.create(
+                  context, "vpn_configs_secure",
+                  MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                  EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                  EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+              )
+              fun saveRawConfig(id: String, cfg: String) = prefs.edit().putString("cfg_$id", cfg).apply()
+              fun getRawConfig(id: String): String? = prefs.getString("cfg_$id", null)
+              fun delete(id: String) = prefs.edit().remove("cfg_$id").apply()
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/vpn/ProtocolEngine.kt <<'MVPN_EOF'
+          package com.example.multivpn.vpn
+          import com.example.multivpn.data.*
+          import kotlinx.coroutines.flow.StateFlow
+          interface ProtocolEngine {
+              val protocolType: ProtocolType
+              val state: StateFlow<ConnectionState>
+              suspend fun connect(profile: ServerProfile, rawConfig: String)
+              suspend fun disconnect()
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/vpn/engines/WireGuardEngine.kt <<'MVPN_EOF'
+          package com.example.multivpn.vpn.engines
+          import android.content.Context
+          import com.example.multivpn.data.*
+          import com.example.multivpn.vpn.ProtocolEngine
+          import com.wireguard.android.backend.GoBackend
+          import com.wireguard.android.backend.Tunnel
+          import com.wireguard.config.Config
+          import kotlinx.coroutines.flow.*
+          class WireGuardEngine(private val context: Context) : ProtocolEngine {
+              override val protocolType = ProtocolType.WIREGUARD
+              private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
+              override val state: StateFlow<ConnectionState> = _state.asStateFlow()
+              private var backend: GoBackend? = null
+              private var tunnel: Tunnel? = null
+              override suspend fun connect(profile: ServerProfile, rawConfig: String) {
+                  _state.value = ConnectionState.Connecting(profile.name)
+                  val config = try { rawConfig.byteInputStream().use { Config.parse(it) } }
+                  catch (e: Exception) { _state.value = ConnectionState.Error("Invalid config: ${e.message}"); return }
+                  try {
+                      val be = GoBackend(context); backend = be
+                      val t = Tunnel(context, be, "wg0", config)
+                      t.up(); tunnel = t
+                      _state.value = ConnectionState.Connected(profile.name, System.currentTimeMillis())
+                  } catch (e: Exception) {
+                      _state.value = ConnectionState.Error(e.message ?: "Connect failed")
+                  }
+              }
+              override suspend fun disconnect() {
+                  try { tunnel?.down() } catch (_: Exception) {}
+                  tunnel = null; backend = null
+                  _state.value = ConnectionState.Disconnected
+              }
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/vpn/VpnManager.kt <<'MVPN_EOF'
+          package com.example.multivpn.vpn
+          import android.content.Context
+          import com.example.multivpn.data.ProtocolType
+          import com.example.multivpn.vpn.engines.WireGuardEngine
+          class VpnManager(context: Context) {
+              private val appCtx = context.applicationContext
+              private val engines: Map<ProtocolType, ProtocolEngine> = mapOf(
+                  ProtocolType.WIREGUARD to WireGuardEngine(appCtx)
+              )
+              fun engineFor(type: ProtocolType): ProtocolEngine? = engines[type]
+              fun allEngines(): Collection<ProtocolEngine> = engines.values
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/ui/MainViewModel.kt <<'MVPN_EOF'
+          package com.example.multivpn.ui
+          import android.app.Application
+          import android.content.Intent
+          import android.net.VpnService
+          import androidx.lifecycle.AndroidViewModel
+          import androidx.lifecycle.viewModelScope
+          import com.example.multivpn.MultiVpnApp
+          import com.example.multivpn.data.*
+          import kotlinx.coroutines.flow.*
+          import kotlinx.coroutines.launch
+          class MainViewModel(app: Application) : AndroidViewModel(app) {
+              private val myApp = app as MultiVpnApp
+              private val db = myApp.db
+              private val configStore = myApp.configStore
+              private val vpnManager = myApp.vpnManager
+              var pendingProfile: ServerProfile? = null; private set
+              val profiles: StateFlow<List<ServerProfile>> = db.profileDao().observeAll()
+                  .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+              private val _states = MutableStateFlow<Map<ProtocolType, ConnectionState>>(emptyMap())
+              val states: StateFlow<Map<ProtocolType, ConnectionState>> = _states.asStateFlow()
+              init {
+                  viewModelScope.launch {
+                      vpnManager.allEngines().forEach { e ->
+                          launch { e.state.collect { s -> _states.update { it + (e.protocolType to s) } } }
+                      }
+                  }
+              }
+              fun vpnPermissionIntent(): Intent? = VpnService.prepare(getApplication())
+              fun setPending(p: ServerProfile) { pendingProfile = p }
+              fun connectPending() { pendingProfile?.let(::connect); pendingProfile = null }
+              fun connect(profile: ServerProfile) {
+                  viewModelScope.launch {
+                      val raw = configStore.getRawConfig(profile.id) ?: return@launch
+                      vpnManager.engineFor(profile.protocolType)?.connect(profile, raw)
+                  }
+              }
+              fun disconnect(type: ProtocolType) {
+                  viewModelScope.launch { vpnManager.engineFor(type)?.disconnect() }
+              }
+              suspend fun importWireGuard(name: String, content: String) {
+                  val ep = content.lines().firstOrNull { it.trim().startsWith("Endpoint", true) }
+                      ?.substringAfter("=")?.trim()
+                  val host = ep?.substringBefore(":") ?: "unknown"
+                  val port = ep?.substringAfter(":")?.trim()?.toIntOrNull() ?: 51820
+                  val p = ServerProfile(protocolType = ProtocolType.WIREGUARD, name = name, serverHost = host, serverPort = port)
+                  db.profileDao().upsert(p)
+                  configStore.saveRawConfig(p.id, content)
+              }
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/ui/ProtocolSelectionScreen.kt <<'MVPN_EOF'
+          package com.example.multivpn.ui
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.example.multivpn.data.*
+          @Composable
+          fun ProtocolSelectionScreen(
+              profiles: List<ServerProfile>,
+              states: Map<ProtocolType, ConnectionState>,
+              onConnect: (ServerProfile) -> Unit,
+              onDisconnect: (ProtocolType) -> Unit,
+              onImport: (ProtocolType) -> Unit
+          ) {
+              val grouped = profiles.groupBy { it.protocolType }
+              LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  item {
+                      Text("VPN Protocols", style = MaterialTheme.typography.headlineMedium,
+                          fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                  }
+                  items(ProtocolType.values().toList()) { p ->
+                      ProtocolCard(p, grouped[p].orEmpty(), states[p] ?: ConnectionState.Disconnected,
+                          onConnect, { onDisconnect(p) }, { onImport(p) })
+                  }
+              }
+          }
+          @Composable
+          private fun ProtocolCard(
+              protocol: ProtocolType, configs: List<ServerProfile>, state: ConnectionState,
+              onConnect: (ServerProfile) -> Unit, onDisconnect: () -> Unit, onImport: () -> Unit
+          ) {
+              Card(Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(3.dp)) {
+                  Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          Text(protocol.emoji, fontSize = 32.sp)
+                          Spacer(Modifier.width(12.dp))
+                          Column(Modifier.weight(1f)) {
+                              Text(protocol.displayName, style = MaterialTheme.typography.titleLarge)
+                              Text("${configs.size} config${if (configs.size == 1) "" else "s"}",
+                                  style = MaterialTheme.typography.bodySmall)
+                          }
+                          StatusBadge(state)
+                      }
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          OutlinedButton(onClick = onImport) { Text("Import") }
+                          if (state is ConnectionState.Connected || state is ConnectionState.Connecting) {
+                              Button(onClick = onDisconnect) { Text("Disconnect") }
+                          } else {
+                              Button(onClick = { configs.firstOrNull()?.let(onConnect) },
+                                  enabled = configs.isNotEmpty()) { Text("Connect") }
+                          }
+                      }
+                  }
+              }
+          }
+          @Composable
+          private fun StatusBadge(state: ConnectionState) {
+              val (label, color) = when (state) {
+                  ConnectionState.Disconnected -> "Disconnected" to Color(0xFF757575)
+                  is ConnectionState.Connecting -> "Connecting" to Color(0xFFF57C00)
+                  is ConnectionState.Connected -> "Connected" to Color(0xFF2E7D32)
+                  is ConnectionState.Error -> "Error" to Color(0xFFC62828)
+              }
+              Surface(color = color, shape = MaterialTheme.shapes.small) {
+                  Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall,
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+              }
+          }
+          MVPN_EOF
+
+          cat > app/src/main/java/com/example/multivpn/ui/MainActivity.kt <<'MVPN_EOF'
+          package com.example.multivpn.ui
+          import android.net.Uri
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.activity.viewModels
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.rememberCoroutineScope
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.lifecycle.compose.collectAsStateWithLifecycle
+          import kotlinx.coroutines.launch
+          class MainActivity : ComponentActivity() {
+              private val vm: MainViewModel by viewModels()
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      MaterialTheme {
+                          val ctx = LocalContext.current
+                          val scope = rememberCoroutineScope()
+                          val vpnPerm = rememberLauncherForActivityResult(
+                              ActivityResultContracts.StartActivityForResult()
+                          ) { r -> if (r.resultCode == RESULT_OK) vm.connectPending() }
+                          val importLauncher = rememberLauncherForActivityResult(
+                              ActivityResultContracts.OpenDocument()
+                          ) { uri: Uri? ->
+                              uri ?: return@rememberLauncherForActivityResult
+                              val c = ctx.contentResolver.openInputStream(uri)
+                                  ?.bufferedReader()?.use { it.readText() }
+                                  ?: return@rememberLauncherForActivityResult
+                              val n = uri.lastPathSegment?.substringAfterLast('/') ?: "Imported"
+                              scope.launch { vm.importWireGuard(n, c) }
+                          }
+                          val profiles by vm.profiles.collectAsStateWithLifecycle()
+                          val states by vm.states.collectAsStateWithLifecycle()
+                          ProtocolSelectionScreen(
+                              profiles = profiles, states = states,
+                              onConnect = { p ->
+                                  val perm = vm.vpnPermissionIntent()
+                                  if (perm != null) { vm.setPending(p); vpnPerm.launch(perm) }
+                                  else vm.connect(p)
+                              },
+                              onDisconnect = vm::disconnect,
+                              onImport = { importLauncher.launch(arrayOf("*/*")) }
+                          )
+                      }
+                  }
+              }
+          }
+          MVPN_EOF
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
-
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
