@@ -259,23 +259,25 @@ jobs:
               private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
               override val state: StateFlow<ConnectionState> = _state.asStateFlow()
               private var backend: GoBackend? = null
-              private var tunnel: Tunnel? = null
+              private val tunnel = object : Tunnel {
+                  override fun getName(): String = "wg0"
+                  override fun onStateChange(newState: Tunnel.State) {}
+              }
               override suspend fun connect(profile: ServerProfile, rawConfig: String) {
                   _state.value = ConnectionState.Connecting(profile.name)
                   val config = try { rawConfig.byteInputStream().use { Config.parse(it) } }
                   catch (e: Exception) { _state.value = ConnectionState.Error("Invalid config: ${e.message}"); return }
                   try {
                       val be = GoBackend(context); backend = be
-                      val t = Tunnel(context, be, "wg0", config)
-                      t.up(); tunnel = t
+                      be.setState(tunnel, Tunnel.State.UP, config)
                       _state.value = ConnectionState.Connected(profile.name, System.currentTimeMillis())
                   } catch (e: Exception) {
                       _state.value = ConnectionState.Error(e.message ?: "Connect failed")
                   }
               }
               override suspend fun disconnect() {
-                  try { tunnel?.down() } catch (_: Exception) {}
-                  tunnel = null; backend = null
+                  try { backend?.setState(tunnel, Tunnel.State.DOWN, null) } catch (_: Exception) {}
+                  backend = null
                   _state.value = ConnectionState.Disconnected
               }
           }
