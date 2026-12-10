@@ -14,6 +14,13 @@ jobs:
       - name: Unzip project
         run: unzip -q "*.zip"
 
+      - name: Download Xray core
+        run: |
+          mkdir -p SkyVPN/app/libs
+          curl -fL --retry 3 -o SkyVPN/app/libs/libv2ray.aar \
+            https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.11.9/libv2ray.aar
+          ls -la SkyVPN/app/libs
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
