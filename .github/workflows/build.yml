@@ -12,7 +12,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Unzip project
-        run: unzip VideoPlayerProject.zip
+        run: |
+          for z in *.zip; do unzip -o "$z"; done
+          ls
 
       - uses: actions/setup-java@v4
         with:
