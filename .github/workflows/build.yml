@@ -1,20 +1,29 @@
-name: Build APK
+name: Build APK / AAB
 
 on:
   push:
     branches: [ main ]
-  workflow_dispatch:
+  workflow_dispatch:   # يسمح بتشغيله يدوياً من تبويب Actions
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip project
+      # لو المشروع مرفوع كملف zip في جذر المستودع، يُفك هنا. وإن كان المجلد موجوداً يتخطى الخطوة.
+      - name: Unzip project (if needed)
         run: |
-          for z in *.zip; do unzip -o "$z"; done
-          ls
+          if [ ! -d VideoPlayerProject ]; then
+            unzip -q "$(ls *.zip | head -n1)"
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -29,7 +38,23 @@ jobs:
         working-directory: VideoPlayerProject
         run: gradle assembleDebug --no-daemon
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
         with:
           name: VideoPlayer-debug-apk
           path: VideoPlayerProject/app/build/outputs/apk/debug/app-debug.apk
+
+      # الخطوتان التاليتان تعملان فقط بعد إضافة أسرار التوقيع في إعدادات المستودع
+      - name: Build signed release AAB
+        if: ${{ env.KEYSTORE_BASE64 != '' }}
+        working-directory: VideoPlayerProject
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          KEYSTORE_PATH="$RUNNER_TEMP/upload.jks" gradle bundleRelease --no-daemon
+
+      - name: Upload release AAB
+        if: ${{ env.KEYSTORE_BASE64 != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoPlayer-release-aab
+          path: VideoPlayerProject/app/build/outputs/bundle/release/app-release.aab
