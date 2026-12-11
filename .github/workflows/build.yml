@@ -19,10 +19,13 @@ jobs:
       - uses: actions/checkout@v4
 
       # لو المشروع مرفوع كملف zip في جذر المستودع، يُفك هنا. وإن كان المجلد موجوداً يتخطى الخطوة.
+      # -o: يستبدل الملفات دون سؤال، و -x: لا يلمس ملفات الـ Workflow داخل الـ zip.
       - name: Unzip project (if needed)
         run: |
           if [ ! -d VideoPlayerProject ]; then
-            unzip -q "$(ls *.zip | head -n1)"
+            ZIP=Repo-Ready.zip
+            [ -f "$ZIP" ] || ZIP="$(ls *.zip | head -n1)"
+            unzip -oq "$ZIP" -x ".github/*"
           fi
 
       - uses: actions/setup-java@v4
